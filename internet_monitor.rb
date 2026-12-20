@@ -300,7 +300,11 @@ class NetworkManager
       return false
     end
 
-    @logger.warn("Attempting to reconnect network... (Attempt after #{time_since_last_restart} seconds)")
+    if @last_restart_attempt.zero?
+      @logger.warn('Attempting to reconnect network... (first attempt)')
+    else
+      @logger.warn("Attempting to reconnect network... (#{time_since_last_restart} seconds since last attempt)")
+    end
     @last_restart_attempt = current_time
     nm_type = detect_network_manager
     @logger.info("Detected network manager: #{nm_type}")
