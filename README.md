@@ -21,12 +21,12 @@ Download and install the latest release:
 
 ```bash
 cd /tmp
-wget https://github.com/hardenedpenguin/internet_monitor_rb/releases/download/v1.0.8/internet-monitor_1.0.8-1_all.deb
-sudo dpkg -i internet-monitor_1.0.8-1_all.deb
+wget https://github.com/hardenedpenguin/internet_monitor_rb/releases/download/v1.0.9/internet-monitor_1.0.9-1_all.deb
+sudo dpkg -i internet-monitor_1.0.9-1_all.deb
 sudo apt-get install -f  # Fix any dependency issues
 ```
 
-Prebuilt `.deb` files are attached to [GitHub Releases](https://github.com/hardenedpenguin/internet_monitor_rb/releases). Pushing a git tag named `v*` (for example `v1.0.8`) builds the package from `debian/changelog` and publishes that tag as a release with the binary attached.
+Prebuilt `.deb` files are attached to [GitHub Releases](https://github.com/hardenedpenguin/internet_monitor_rb/releases). Pushing a git tag named `v*` (for example `v1.0.9`) builds the package from `debian/changelog` and publishes that tag as a release with the binary attached.
 
 ## Configuration
 
