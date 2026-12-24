@@ -8,6 +8,7 @@
 
 require 'fileutils'
 require 'resolv'
+require 'tmpdir'
 
 # Signal handler class for graceful shutdown
 class SignalHandler
@@ -27,7 +28,8 @@ class Config
     'NODE_NUMBER' => [:node_number, ->(v) { v.to_i }],
     'CHECK_INTERVAL' => [:check_interval, ->(v) { v.to_i }],
     'PING_HOSTS' => [:ping_hosts, ->(v) { v.split }],
-    'SOUND_DIR' => [:sound_dir, ->(v) { v }],
+    'TTS_VOICE' => [:tts_voice, ->(v) { v }],
+    'TTS_SPEED' => [:tts_speed, ->(v) { v }],
     'LOG_FILE' => [:log_file, ->(v) { v }],
     'ASTERISK_CLI' => [:asterisk_cli, ->(v) { v }],
     'DNS_TEST_HOST' => [:dns_test_host, ->(v) { v }],
@@ -46,7 +48,7 @@ class Config
     true
   end
 
-  attr_accessor :node_number, :check_interval, :ping_hosts, :sound_dir,
+  attr_accessor :node_number, :check_interval, :ping_hosts, :tts_voice, :tts_speed,
                 :log_file, :asterisk_cli, :dns_test_host, :max_log_size, :log_retention
 
   def initialize
@@ -61,7 +63,8 @@ class Config
     @node_number = nil
     @check_interval = 180
     @ping_hosts = %w[1.1.1.1 8.8.8.8 208.67.222.222]
-    @sound_dir = '/usr/share/asterisk/sounds/custom'
+    @tts_voice = ''
+    @tts_speed = ''
     @log_file = '/var/log/internet-monitor.log'
     @asterisk_cli = '/usr/sbin/asterisk'
     @dns_test_host = 'google.com'
@@ -103,7 +106,6 @@ class Config
     end
 
     # Validate file paths
-    raise "SOUND_DIR cannot be empty" if @sound_dir.nil? || @sound_dir.strip.empty?
     raise "LOG_FILE cannot be empty" if @log_file.nil? || @log_file.strip.empty?
     raise "ASTERISK_CLI cannot be empty" if @asterisk_cli.nil? || @asterisk_cli.strip.empty?
 
@@ -169,52 +171,124 @@ class InternetMonitorLogger
   end
 end
 
-# Audio player class for AllStarLink audio announcements
-class AudioPlayer
+# Speaks announcements on the node with asl-tts (Piper) from the asl3-tts package
+class Announcer
+  TTS_BINARY = '/usr/bin/asl-tts'
+  # Piper needs a few seconds per phrase, longer on a Raspberry Pi.
+  TTS_TIMEOUT = 120.0
+  ULAW_BYTES_PER_SEC = 8000.0
+  PLAYBACK_PADDING = 0.5
+
   def initialize(config, logger)
     @logger = logger
     @asterisk_cli = config.asterisk_cli
-    @node = config.node_number
-    @sound_dir = config.sound_dir
+    @node = config.node_number.to_i.to_s
+    @tts_voice = config.tts_voice.to_s.strip
+    @tts_speed = config.tts_speed.to_s.strip
   end
 
-  def play(audio_file)
-    base_name = audio_file.chomp('.ulaw')
-    sound_root = File.expand_path(@sound_dir)
-    full_path = File.expand_path(File.join(@sound_dir, "#{base_name}.ulaw"))
-    unless full_path.start_with?(sound_root + File::SEPARATOR) || full_path == sound_root
-      @logger.warn('Sound path escapes SOUND_DIR, skipping playback')
+  def tts_available?
+    File.executable?(TTS_BINARY)
+  end
+
+  def speak(text)
+    unless @asterisk_cli && File.executable?(@asterisk_cli)
+      @logger.warn('Asterisk CLI not available, skipping audio playback')
       return false
     end
-    return false unless File.exist?(full_path)
 
-    if @asterisk_cli && File.executable?(@asterisk_cli)
-      filename = base_name
-      # Validate inputs to prevent command injection
-      # Only allow alphanumeric, dots, dashes, and underscores in filename
-      safe_filename = filename.gsub(/[^a-zA-Z0-9._-]/, '')
-      safe_node = @node.to_i.to_s # Ensure node is a valid integer string
-      
-      # Reject if validation removed characters (potential injection attempt)
-      if safe_filename != filename || safe_node != @node.to_s
-        @logger.warn("Invalid characters in audio filename or node number, skipping playback")
-        return false
-      end
-      
-      # Asterisk CLI requires the command as a single string argument
-      # Since we've validated inputs, it's safe to construct the command string
-      asterisk_cmd = "rpt localplay #{safe_node} #{safe_filename}"
-      if system(@asterisk_cli, '-rx', asterisk_cmd, out: File::NULL, err: File::NULL)
-        @logger.info("Played audio: #{filename}")
-        true
-      else
-        @logger.warn("Asterisk playback failed for: #{filename}")
-        false
-      end
+    Dir.mktmpdir('internet-monitor-tts-') do |dir|
+      # Asterisk must read the audio even though the renderer runs as root.
+      File.chmod(0o755, dir)
+      base = File.join(dir, 'msg')
+      return false unless render(text, base)
+
+      ulaw = "#{base}.ul"
+      File.chmod(0o644, ulaw)
+      return false unless play(base, text)
+
+      # rpt localplay returns immediately; keep the file until playback ends.
+      sleep((File.size(ulaw) / ULAW_BYTES_PER_SEC) + PLAYBACK_PADDING)
+      true
+    end
+  rescue StandardError => e
+    @logger.error("Announcement failed: #{e.message}")
+    false
+  end
+
+  private
+
+  def play(base, text)
+    if system(@asterisk_cli, '-rx', "rpt localplay #{@node} #{base}", out: File::NULL, err: File::NULL)
+      @logger.info("Announced: #{text}")
+      true
     else
-      @logger.warn('Asterisk CLI not available, skipping audio playback')
+      @logger.warn("Asterisk playback failed for: #{text}")
       false
     end
+  end
+
+  def render(text, base)
+    unless tts_available?
+      @logger.warn("#{TTS_BINARY} not found; install the asl3-tts package")
+      return false
+    end
+
+    log = "#{base}.log"
+    # asl-tts warns and falls back to / when started from an unreadable cwd.
+    pid = Process.spawn(*tts_argv(text, base),
+                        chdir: File.dirname(base), in: File::NULL, out: File::NULL, err: log)
+    status = wait_with_timeout(pid, TTS_TIMEOUT)
+    unless status&.success?
+      reason = status ? File.read(log).lines.last.to_s.strip : "timed out after #{TTS_TIMEOUT.to_i}s"
+      @logger.warn("asl-tts failed: #{reason.empty? ? 'no output' : reason}")
+      return false
+    end
+
+    return true if File.size?("#{base}.ul")
+
+    @logger.warn('asl-tts did not produce any audio')
+    false
+  end
+
+  def tts_argv(text, base)
+    argv = [TTS_BINARY, '-n', @node, '-t', text]
+    argv += ['-v', @tts_voice] unless @tts_voice.empty?
+    unless @tts_speed.empty?
+      if !@tts_speed.match?(/\A\d+(\.\d+)?\z/) || @tts_speed.to_f <= 0
+        @logger.warn("Invalid TTS_SPEED #{@tts_speed.inspect}; using the voice's default speed")
+      elsif tts_supports_length_scale?
+        argv += ['-l', @tts_speed]
+      else
+        @logger.warn('This asl-tts does not support -l (needs asl3-tts 3.0+); ignoring TTS_SPEED')
+      end
+    end
+    argv + ['-f', base]
+  end
+
+  def wait_with_timeout(pid, timeout)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    loop do
+      _, status = Process.waitpid2(pid, Process::WNOHANG)
+      return status if status
+
+      if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+        Process.kill('KILL', pid)
+        Process.waitpid(pid)
+        return nil
+      end
+      sleep(0.1)
+    end
+  end
+
+  # asl3-tts 3.0+ documents -l (length scale); older releases reject unknown flags.
+  def tts_supports_length_scale?
+    return @supports_length_scale unless @supports_length_scale.nil?
+
+    help = IO.popen([TTS_BINARY, '-h'], err: %i[child out], &:read).to_s.downcase
+    @supports_length_scale = help.include?('-l ') || help.include?('length_scale')
+  rescue StandardError
+    @supports_length_scale = false
   end
 end
 
@@ -386,12 +460,14 @@ end
 # Main monitor class that orchestrates connectivity monitoring
 class InternetMonitor
   REQUIRED_COMMANDS = %w[ping systemctl ip].freeze
+  INTERNET_UP_TEXT = 'Internet connection restored.'
+  INTERNET_DOWN_TEXT = 'Internet connection lost.'
 
   def initialize(signal_handler)
     @signal_handler = signal_handler
     @config = Config.new
     @logger = InternetMonitorLogger.new(@config)
-    @audio_player = AudioPlayer.new(@config, @logger)
+    @announcer = Announcer.new(@config, @logger)
     @connectivity_tester = ConnectivityTester.new(@config, @logger)
     @network_manager = NetworkManager.new(@logger)
     @network_ok = nil # nil = unknown (startup); true/false after first check
@@ -422,6 +498,7 @@ class InternetMonitor
   def run
     validate_commands
     @logger.warn("Asterisk CLI not found at #{@config.asterisk_cli}, audio playback will be disabled") unless @config.asterisk_cli && File.executable?(@config.asterisk_cli)
+    @logger.warn("#{Announcer::TTS_BINARY} not found, announcements will be skipped; install asl3-tts") unless @announcer.tts_available?
 
     @logger.info("Internet monitor started for node #{@config.node_number}")
     @logger.info("Check interval: #{@config.check_interval} seconds")
@@ -433,13 +510,13 @@ class InternetMonitor
     while @signal_handler.running
       if @connectivity_tester.has_internet?
         if @network_ok == false
-          @audio_player.play('internet-yes')
+          @announcer.speak(INTERNET_UP_TEXT)
           @logger.info('Internet reconnected. AllStarLink node should be back on the network!')
         end
         @network_ok = true
       else
         if @network_ok == true
-          @audio_player.play('internet-no')
+          @announcer.speak(INTERNET_DOWN_TEXT)
           @logger.warn('Internet lost. AllStarLink node is offline!')
         end
         @network_ok = false

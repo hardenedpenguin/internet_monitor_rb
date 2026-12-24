@@ -13,6 +13,8 @@ A robust internet connectivity monitoring service for AllStarLink mobile nodes t
 - Network recovery attempts
 - Systemd service integration
 
+Announcements are spoken with `asl-tts` (Piper) from the AllStarLink `asl3-tts` package, which is installed automatically as a dependency. Rendering takes a few seconds (longer on a Raspberry Pi), so expect a short pause between a connectivity change being logged and the node speaking.
+
 ## Installation
 
 Download and install the latest release:
@@ -60,11 +62,14 @@ sudo systemctl restart internet-monitor
 - `CHECK_INTERVAL`: How often to check connectivity in seconds (default: 180, minimum: 30)
 - `PING_HOSTS`: Space-separated list of servers to ping (default: "1.1.1.1 8.8.8.8 208.67.222.222"). Each target must be a hostname or address using only letters, digits, `.`, `:`, `_`, `%`, `+`, or `-`, and must not begin with `-`.
 - `DNS_TEST_HOST`: Hostname used for DNS resolution checks (default: "google.com"). Uses the same character rules as `PING_HOSTS`.
-- `SOUND_DIR`: Directory containing audio files (default: "/usr/share/asterisk/sounds/custom")
+- `TTS_VOICE`: Piper voice for `asl-tts -v` (a model in `/var/lib/piper-tts` or an asl3-tts 3.x preset such as `male`/`female`); empty uses the default voice
+- `TTS_SPEED`: Piper length scale for `asl-tts -l` (asl3-tts 3.0+); above `1.0` is slower, e.g. `1.3`; empty uses the voice's speed
 - `LOG_FILE`: Path to log file (default: "/var/log/internet-monitor.log")
 - `ASTERISK_CLI`: Path to Asterisk CLI executable (default: "/usr/sbin/asterisk")
 - `MAX_LOG_SIZE`: Maximum log file size in bytes before rotation (default: 10485760 = 10MB)
 - `LOG_RETENTION`: Number of rotated log files to keep (default: 5)
+
+Upgrades keep your existing `/etc/internet-monitor.conf`. To set a voice or speed after upgrading from a release that shipped sound files, add `TTS_VOICE=` and/or `TTS_SPEED=` lines yourself; a leftover `SOUND_DIR` line is ignored.
 
 ## Service Management
 
@@ -77,7 +82,7 @@ sudo systemctl status internet-monitor   # Check service status
 
 ## Security
 
-This application has been hardened against command injection vulnerabilities. All system commands use safe argument arrays instead of string interpolation. Configuration values are validated before use. Connectivity checks invoke `ping` with a `--` separator so targets cannot be parsed as extra flags, and optional sound paths are confined to `SOUND_DIR`.
+This application has been hardened against command injection vulnerabilities. All system commands use safe argument arrays instead of string interpolation. Configuration values are validated before use. Connectivity checks invoke `ping` with a `--` separator so targets cannot be parsed as extra flags.
 
 ## Troubleshooting
 
@@ -88,7 +93,8 @@ This application has been hardened against command injection vulnerabilities. Al
 
 ### Audio not playing
 - Verify Asterisk is running: `systemctl status asterisk`
-- Check that sound files exist in the configured `SOUND_DIR`
+- Check that `asl3-tts` is installed and `/usr/bin/asl-tts` exists
+- Look for `asl-tts failed` warnings in `/var/log/internet-monitor.log`
 - Verify node number is correct in configuration
 
 ### Network reconnection not working

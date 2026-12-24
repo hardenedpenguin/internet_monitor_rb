@@ -39,13 +39,6 @@ write_node_number() {
 
 case "$1" in
 	configure)
-		# Set ownership on installed sound files
-		SOUND_DIR="/usr/share/asterisk/sounds/custom"
-		if getent passwd asterisk >/dev/null 2>&1; then
-			[ -f "${SOUND_DIR}/internet-yes.ulaw" ] && chown asterisk:asterisk "${SOUND_DIR}/internet-yes.ulaw" 2>/dev/null || true
-			[ -f "${SOUND_DIR}/internet-no.ulaw" ] && chown asterisk:asterisk "${SOUND_DIR}/internet-no.ulaw" 2>/dev/null || true
-		fi
-
 		# Reload systemd daemon
 		if command -v systemctl >/dev/null 2>&1; then
 			systemctl daemon-reload || true

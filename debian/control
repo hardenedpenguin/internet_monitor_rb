@@ -11,13 +11,15 @@ Rules-Requires-Root: no
 
 Package: internet-monitor
 Architecture: all
-Depends: ${misc:Depends}, debconf (>= 0.5) | debconf-2.0, ruby (>= 2.7), iputils-ping, systemd, asl3-asterisk
+Depends: ${misc:Depends}, debconf (>= 0.5) | debconf-2.0, ruby (>= 2.7), iputils-ping, systemd, asl3-asterisk, asl3-tts
 Recommends: network-manager
 Description: Internet connectivity monitor for AllStarLink ASL3+ nodes
  A robust internet connectivity monitoring service designed specifically
  for AllStarLink mobile nodes. This service automatically detects internet
  connection status and provides local audio announcements to keep operators
  informed of connectivity changes.
+ .
+ Announcements are spoken with asl-tts (Piper) from the asl3-tts package.
  .
  Features:
   * Automatic monitoring with configurable check intervals
